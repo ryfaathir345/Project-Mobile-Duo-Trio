@@ -1,143 +1,84 @@
-﻿import type { TheMealDBMeal, TheMealDBResponse } from "@/types/api";
-import type { MenuItem } from "@/data/menuData";
-
-const API_BASE_URL = "https://www.themealdb.com/api/json/v1/1";
-const INITIAL_LETTERS = ["a", "b", "c"];
+﻿import type { MenuItem } from "@/data/menuData";
+import { supabase } from "@/lib/supabase";
 
 /**
- * Mengambil resep dari TheMealDB menggunakan custom Promise.
- * resolve() dipanggil jika seluruh request berhasil.
- * reject() dipanggil jika HTTP request atau parsing response gagal.
- * .then() dan .catch() menunjukkan alur penyelesaian Promise.
+ * Representasi baris tabel `menus` pada PostgreSQL Supabase.
+ * Menggantikan API eksternal TheMealDB agar seluruh data bersumber dari database.
  */
-function requestMeals(): Promise<TheMealDBMeal[]> {
-  return new Promise<TheMealDBMeal[]>((resolve, reject) => {
-    Promise.all(
-      
-      INITIAL_LETTERS.map((letter) =>
-        fetch(`${API_BASE_URL}/search.php?f=${letter}`).then((response) => {
-          if (!response.ok) {
-            throw new Error(`HTTP error: ${response.status}`);
-          }
-          return response.json() as Promise<TheMealDBResponse>;
-        })
-      )
-    )
-      .then((responses) => {
-        const meals = responses.flatMap((result) => result.meals ?? []);
-        const uniqueMeals = Array.from(
-          new Map(meals.map((meal) => [meal.idMeal, meal])).values()
-        );
-
-        if (uniqueMeals.length === 0) {
-          reject(new Error("TheMealDB tidak mengembalikan data resep."));
-          return;
-        }
-
-        resolve(uniqueMeals);
-      })
-      .catch((error: unknown) => {
-        reject(
-          error instanceof Error
-            ? error
-            : new Error("Terjadi kesalahan saat mengambil data TheMealDB.")
-        );
-      });
-  });
+interface SupabaseMenuRow {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  description: string | null;
+  is_spicy: boolean | null;
+  image_uri: string | null;
+  rating: number | null;
+  prep_time: string | null;
+  calories: string | null;
 }
 
-/**
- * Endpoint pencarian nama resep dari TheMealDB.
- * Dipakai saat pengguna mengirim kata kunci pencarian.
- */
-function requestMealsByName(query: string): Promise<TheMealDBMeal[]> {
-  return new Promise<TheMealDBMeal[]>((resolve, reject) => {
-    fetch(`${API_BASE_URL}/search.php?s=${encodeURIComponent(query)}`)
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`HTTP error: ${response.status}`);
-        }
-        return response.json() as Promise<TheMealDBResponse>;
-      })
-      .then((data) => resolve(data.meals ?? []))
-      .catch((error: unknown) => {
-        reject(
-          error instanceof Error
-            ? error
-            : new Error("Pencarian resep gagal dilakukan.")
-        );
-      });
-  });
-}
+const DEFAULT_MENU_IMAGE =
+  "https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=500&q=80";
 
-/** Mengambil pasangan bahan dan takaran dari field bernomor milik API. */
-function getIngredients(meal: TheMealDBMeal): string[] {
-  const ingredients: string[] = [];
-
-  for (let index = 1; index <= 20; index += 1) {
-    const ingredient = meal[`strIngredient${index}`]?.trim();
-    const measure = meal[`strMeasure${index}`]?.trim();
-
-    if (ingredient) {
-      ingredients.push(measure ? `${ingredient} — ${measure}` : ingredient);
-    }
-  }
-
-  return ingredients;
-}
-
-/** Mengubah kategori TheMealDB menjadi kategori yang digunakan aplikasi. */
-function mapCategory(category: string | null): MenuItem["category"] {
-  const normalizedCategory = (category ?? "").toLowerCase();
-  if (["dessert", "side", "starter"].includes(normalizedCategory)) {
-    return "Camilan";
+function normalizeCategory(category: string | null): MenuItem["category"] {
+  if (category === "Minuman" || category === "Camilan" || category === "Makanan") {
+    return category;
   }
   return "Makanan";
 }
 
+function mapRowsToMenu(rows: SupabaseMenuRow[]): MenuItem[] {
+  return rows.map((row) => ({
+    id: String(row.id),
+    name: row.name,
+    category: normalizeCategory(row.category),
+    price: Number(row.price) || 0,
+    description: row.description ?? "Menu pilihan Kafe Koding dari database.",
+    isSpicy: Boolean(row.is_spicy),
+    imageUri: row.image_uri || DEFAULT_MENU_IMAGE,
+    rating: Number(row.rating) || 4.8,
+    prepTime: row.prep_time || "10 mnt",
+    calories: row.calories || "250 kkal",
+  }));
+}
+
 /**
- * Mengubah object resep dari API menjadi model MenuItem milik aplikasi.
- * TheMealDB tidak menyediakan harga, rating, atau kalori.
- * Harga di bawah adalah harga simulasi lokal agar fitur keranjang/checkout demo
- * tetap berfungsi; bukan data yang dikirim oleh API.
+ * Mengambil seluruh daftar menu langsung dari tabel `menus` di Supabase.
+ * Tidak menggunakan API eksternal sama sekali.
  */
-function mapMealsToMenu(meals: TheMealDBMeal[]): MenuItem[] {
-  return meals.map((meal) => {
-    const category = mapCategory(meal.strCategory);
-    const ingredients = getIngredients(meal);
-    const descriptionParts = [
-      meal.strArea ? `Masakan khas ${meal.strArea}.` : "Resep dari TheMealDB.",
-      meal.strInstructions?.replace(/\s+/g, " ").trim().slice(0, 150) ?? "Lihat detail resep untuk informasi lebih lanjut.",
-    ];
-    const spicyText = `${meal.strMeal} ${ingredients.join(" ")}`;
+export async function fetchMenuFromDatabase(): Promise<MenuItem[]> {
+  const { data, error } = await supabase
+    .from("menus")
+    .select("*")
+    .order("created_at", { ascending: true });
 
-    return {
-      id: `themealdb-${meal.idMeal}`,
-      name: meal.strMeal,
-      category,
-      price: category === "Camilan" ? 15000 : 25000,
-      description: descriptionParts.join(" "),
-      isSpicy: /chili|chilli|pepper|jalapeno|habanero|sambal|cabai/i.test(spicyText),
-      imageUri: meal.strMealThumb,
-      rating: 0,
-      prepTime: "Lihat resep",
-      calories: "Tidak tersedia",
-      area: meal.strArea ?? "Tidak diketahui",
-      ingredients,
-      instructions: meal.strInstructions ?? "Instruksi resep belum tersedia.",
-      sourceUrl: meal.strSource ?? "",
-    };
-  });
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  const rows = (data as SupabaseMenuRow[]) ?? [];
+  if (rows.length === 0) {
+    throw new Error("Tabel menus di Supabase masih kosong.");
+  }
+
+  return mapRowsToMenu(rows);
 }
 
-/** Custom async function: await menunggu custom Promise selesai. */
-export async function fetchMenuFromApi(): Promise<MenuItem[]> {
-  const meals = await requestMeals();
-  return mapMealsToMenu(meals);
-}
+/**
+ * Mencari menu berdasarkan nama langsung di tabel `menus` Supabase (case-insensitive).
+ */
+export async function searchMenuFromDatabase(query: string): Promise<MenuItem[]> {
+  const trimmed = query.trim();
+  const { data, error } = await supabase
+    .from("menus")
+    .select("*")
+    .ilike("name", `%${trimmed}%`)
+    .order("created_at", { ascending: true });
 
-/** Custom async function untuk pencarian resep langsung ke API. */
-export async function searchMenuFromApi(query: string): Promise<MenuItem[]> {
-  const meals = await requestMealsByName(query);
-  return mapMealsToMenu(meals);
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return mapRowsToMenu((data as SupabaseMenuRow[]) ?? []);
 }

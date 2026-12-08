@@ -164,6 +164,36 @@ function RootLayoutNav() {
             headerTitleAlign: 'center',
           }}
         />
+
+        {/* Modul 5: Native Device Access Hub & Codelabs */}
+        <Stack.Screen
+          name="device-access"
+          options={{
+            title: 'Akses Perangkat',
+            headerTitleAlign: 'center',
+          }}
+        />
+        <Stack.Screen
+          name="location"
+          options={{
+            title: 'Location / GPS',
+            headerTitleAlign: 'center',
+          }}
+        />
+        <Stack.Screen
+          name="document"
+          options={{
+            title: 'Document Picker',
+            headerTitleAlign: 'center',
+          }}
+        />
+        <Stack.Screen
+          name="camera"
+          options={{
+            title: 'Camera Access',
+            headerTitleAlign: 'center',
+          }}
+        />
       </Stack>
     </>
   );

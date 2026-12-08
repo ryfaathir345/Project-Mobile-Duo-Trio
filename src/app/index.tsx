@@ -1,10 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Image,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -18,7 +20,10 @@ import { useAuth } from "@/context/AuthContext";
 import type { MenuItem } from "@/data/menuData";
 import { initialMenuData } from "@/data/menuData";
 import { supabase } from "@/lib/supabase";
-import { fetchMenuFromApi, searchMenuFromApi } from "@/services/menuService";
+import {
+  fetchMenuFromDatabase,
+  searchMenuFromDatabase,
+} from "@/services/menuService";
 
 // Tipe data untuk item dalam keranjang belanja
 export interface CartItem {
@@ -40,7 +45,7 @@ export default function IndexScreen() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [apiMessage, setApiMessage] = useState<string>(
-    "Menghubungkan ke TheMealDB...",
+    "Menghubungkan ke database Supabase...",
   );
   const [isUsingFallback, setIsUsingFallback] = useState<boolean>(false);
   // Perhitungan total harga keranjang secara reaktif
@@ -67,63 +72,68 @@ export default function IndexScreen() {
     console.log("Supabase URL:", (supabase as any).supabaseUrl);
   }, []);
 
-  // Custom async function + await: tunggu API, lalu perbarui state.
-  const loadMenuFromApi = useCallback(async () => {
+  // Mengambil daftar menu langsung dari database Supabase (tanpa API eksternal).
+  const loadMenuFromDatabase = useCallback(async () => {
     setIsLoading(true);
-    setApiMessage("Menyegarkan resep dari TheMealDB...");
+    setApiMessage("Memuat menu dari database Supabase...");
     try {
-      const apiMenu = await fetchMenuFromApi();
-      setMenuList(apiMenu);
+      const dbMenu = await fetchMenuFromDatabase();
+      setMenuList(dbMenu);
       setIsUsingFallback(false);
-      setApiMessage(`Tersedia ${apiMenu.length} sajian kurasi resep.`);
+      setApiMessage(`Tersedia ${dbMenu.length} menu dari database Supabase.`);
     } catch (error) {
-      // Fallback agar aplikasi tetap dapat digunakan saat internet/API gagal.
+      // Fallback ke data lokal jika tabel `menus` belum dibuat di Supabase.
       setMenuList(initialMenuData);
       setIsUsingFallback(true);
       setApiMessage(
         error instanceof Error
-          ? `Koneksi cloud dialihkan: ${error.message}. Menampilkan menu racikan lokal.`
-          : "Menampilkan menu racikan lokal.",
+          ? `Tabel menus belum siap (${error.message}). Menampilkan katalog lokal.`
+          : "Menampilkan katalog menu lokal Kafe Koding.",
       );
     } finally {
       setIsLoading(false);
     }
   }, []);
 
-  // Pencarian dikirim ke endpoint TheMealDB search.php?s=...
+  // Pencarian dikirim ke tabel `menus` di Supabase (tanpa API eksternal).
   const handleSearch = useCallback(async () => {
     const query = searchQuery.trim();
     if (!query) {
-      await loadMenuFromApi();
+      await loadMenuFromDatabase();
       return;
     }
 
     setIsLoading(true);
-    setApiMessage(`Mencari sajian "${query}"...`);
+    setApiMessage(`Mencari menu "${query}" di database...`);
     try {
-      const searchResults = await searchMenuFromApi(query);
+      const searchResults = await searchMenuFromDatabase(query);
       setMenuList(searchResults);
       setIsUsingFallback(false);
       setApiMessage(
         searchResults.length > 0
-          ? `Ditemukan ${searchResults.length} menu yang cocok.`
+          ? `Ditemukan ${searchResults.length} menu di database.`
           : `Tidak ada menu untuk kata kunci "${query}".`,
       );
-    } catch (error) {
+    } catch {
+      const localResults = initialMenuData.filter((item) =>
+        item.name.toLowerCase().includes(query.toLowerCase()),
+      );
+      setMenuList(localResults);
+      setIsUsingFallback(true);
       setApiMessage(
-        error instanceof Error
-          ? `Pencarian gagal: ${error.message}`
-          : "Pencarian gagal.",
+        localResults.length > 0
+          ? `Ditemukan ${localResults.length} menu di katalog lokal.`
+          : `Tidak ada menu lokal untuk "${query}".`,
       );
     } finally {
       setIsLoading(false);
     }
-  }, [loadMenuFromApi, searchQuery]);
+  }, [loadMenuFromDatabase, searchQuery]);
 
-  // [useEffect 1]: Initial Mount. Memanggil custom async function saat halaman dibuka.
+  // [useEffect 1]: Initial Mount. Memanggil fungsi database saat halaman dibuka.
   useEffect(() => {
-    void loadMenuFromApi();
-  }, [loadMenuFromApi]);
+    void loadMenuFromDatabase();
+  }, [loadMenuFromDatabase]);
 
 
   // Format angka ke format mata uang Rupiah
@@ -131,8 +141,11 @@ export default function IndexScreen() {
     return `Rp ${price.toLocaleString("id-ID")}`;
   };
 
-  // Menambahkan item ke keranjang secara cepat dari halaman utama
+  // Menambahkan item ke keranjang secara cepat dari halaman utama (+ haptic feedback)
   const handleQuickAddToCart = (item: MenuItem) => {
+    if (Platform.OS !== "web") {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    }
     setCart((prevCart) => {
       const existing = prevCart.find((c) => c.id === item.id);
       if (existing) {
@@ -311,6 +324,18 @@ export default function IndexScreen() {
           <View style={styles.authActionsRow}>
             <TouchableOpacity
               style={styles.headerActionBtn}
+              onPress={() => router.push("/device-access" as any)}
+            >
+              <Ionicons
+                name="hardware-chip-outline"
+                size={13}
+                color={CoffeeTheme.colors.brandSecondary}
+              />
+              <Text style={styles.headerActionText}>Perangkat</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.headerActionBtn}
               onPress={() => router.push("/missions" as any)}
             >
               <Ionicons
@@ -370,7 +395,7 @@ export default function IndexScreen() {
               <TouchableOpacity
                 onPress={() => {
                   setSearchQuery("");
-                  void loadMenuFromApi();
+                  void loadMenuFromDatabase();
                 }}
               >
                 <Ionicons
@@ -383,11 +408,11 @@ export default function IndexScreen() {
           </View>
         </View>
 
-        {/* Status Cloud & Refresh Bar */}
+        {/* Status Database & Refresh Bar */}
         <View style={styles.apiStatusRow}>
           <View style={styles.apiStatusTextContainer}>
             <Text style={styles.apiStatusTitle}>
-              {isUsingFallback ? "Koleksi Kafe Koding" : "TheMealDB Cloud"}
+              {isUsingFallback ? "Katalog Lokal Kafe Koding" : "Database Supabase"}
             </Text>
             <Text style={styles.apiStatusMessage} numberOfLines={1}>
               {apiMessage}
@@ -395,7 +420,7 @@ export default function IndexScreen() {
           </View>
           <TouchableOpacity
             style={styles.refreshButton}
-            onPress={loadMenuFromApi}
+            onPress={loadMenuFromDatabase}
             disabled={isLoading}
           >
             <Ionicons
@@ -530,6 +555,18 @@ export default function IndexScreen() {
         <View style={styles.footerNav}>
           <Text style={styles.footerNote}>KAFE KODING — MODUL PRAKTIKUM MOBILE</Text>
           <View style={styles.footerButtonsRow}>
+            <TouchableOpacity
+              style={styles.footerButton}
+              onPress={() => router.push("/device-access" as any)}
+            >
+              <Ionicons
+                name="hardware-chip-outline"
+                size={12}
+                color={CoffeeTheme.colors.textSecondary}
+              />
+              <Text style={styles.footerButtonText}>Device Access</Text>
+            </TouchableOpacity>
+
             <TouchableOpacity
               style={styles.footerButton}
               onPress={() => router.push("/missions" as any)}
