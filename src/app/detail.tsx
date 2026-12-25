@@ -1,6 +1,4 @@
-﻿import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useMemo, useState } from 'react';
 import {
   Image,
   ScrollView,
@@ -9,243 +7,358 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-} from "react-native";
-
-import { initialMenuData } from "@/data/menuData";
-import type { MenuItem } from "@/data/menuData";
+} from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useAppTheme } from '@/context/ThemeContext';
+import { useMarketplace } from '@/context/MarketplaceContext';
+import {
+  QuantityStepper,
+  StatusPill,
+  useSmartAddToCart,
+} from '@/components/MarketplaceUI';
+import { formatRupiah } from '@/lib/pricing';
+import {
+  getEffectiveMenuPrice,
+  getRestaurantOperationalStatus,
+  formatRelativeDateTime,
+} from '@/lib/time';
 
 export default function DetailScreen() {
-  // Inisialisasi Expo Router
   const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { colors } = useAppTheme();
+  const {
+    now,
+    getMenuItemById,
+    getRestaurantById,
+    getReviewsForMenuItem,
+    getCartQty,
+    isFavorite,
+    toggleFavorite,
+  } = useMarketplace();
+  const smartAdd = useSmartAddToCart();
 
-  // =========================================================================
-  // 1. KRITERIA PENILAIAN MODUL 2: USELOCALPARAMS()
-  // Mengambil parameter 'id' dari URL route yang sedang aktif (Modul 2 hal. 21-22)
-  // =========================================================================
-  const { id, itemJson } = useLocalSearchParams<{ id: string; itemJson?: string }>();
+  const item = getMenuItemById(id ?? '');
+  const restaurant = item ? getRestaurantById(item.restaurantId) : undefined;
+  const itemReviews = useMemo(
+    () => (item ? getReviewsForMenuItem(item.id) : []),
+    [getReviewsForMenuItem, item]
+  );
 
-  // Data dari API dikirim dari halaman katalog melalui parameter route.
-  // Jika halaman dibuka tanpa itemJson, gunakan data lokal sebagai fallback.
-  let apiItem: MenuItem | undefined;
-  try {
-    const serializedItem = Array.isArray(itemJson) ? itemJson[0] : itemJson;
-    apiItem = serializedItem ? (JSON.parse(serializedItem) as MenuItem) : undefined;
-  } catch {
-    apiItem = undefined;
+  const [qty, setQty] = useState(1);
+  const [note, setNote] = useState('');
+  const [spicyLevel, setSpicyLevel] = useState(1);
+
+  if (!item || !restaurant) {
+    return (
+      <View style={[styles.center, { backgroundColor: colors.canvas }]}>
+        <Text style={{ color: colors.textPrimary, fontSize: 15, fontWeight: '700' }}>
+          Menu tidak ditemukan
+        </Text>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={[styles.backBtn, { backgroundColor: colors.brand }]}
+        >
+          <Text style={{ color: '#fff', fontWeight: '700' }}>Kembali</Text>
+        </TouchableOpacity>
+      </View>
+    );
   }
-  const item = apiItem ?? initialMenuData.find((m) => m.id === id) ?? initialMenuData[0];
 
-  // =========================================================================
-  // 2. KRITERIA PENILAIAN MODUL 2: HOOK USESTATE
-  // =========================================================================
-  // Menerapkan state untuk jumlah porsi
-  const [quantity, setQuantity] = useState<number>(1);
-  // Menerapkan state untuk catatan khusus pembeli
-  const [note, setNote] = useState<string>("");
-  // Menerapkan state boolean isFavorite (Persis contoh Modul 2 hal. 7-8)
-  const [isFavorite, setIsFavorite] = useState<boolean>(false);
-  // Menerapkan level kepedasan jika menu pedas
-  const [spicyLevel, setSpicyLevel] = useState<number>(1);
+  const fav = isFavorite(item.id);
+  const cartQty = getCartQty(item.id);
+  const pricing = getEffectiveMenuPrice(item, now);
+  const op = getRestaurantOperationalStatus(
+    restaurant.operatingHours,
+    restaurant.isTemporarilyClosed,
+    now
+  );
+  const totalAdd = pricing.effectivePrice * qty;
 
-  // Format Rupiah
-  const formatRupiah = (val: number) => `Rp ${val.toLocaleString("id-ID")}`;
-
-  // =========================================================================
-  // 3. KRITERIA PENILAIAN MODUL 2: CANGOBACK() & BACK()
-  // Sesuai materi Modul 2 hal. 34: Memeriksa riwayat navigasi sebelum router.back()
-  // =========================================================================
-  const handleGoBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace("/");
+  const handleAdd = () => {
+    const ok = smartAdd(item, qty, {
+      note: note.trim() || undefined,
+      spicyLevel: item.isSpicy ? spicyLevel : undefined,
+    });
+    if (ok) {
+      router.push('/checkout' as any);
     }
   };
 
-  // Navigasi ke halaman checkout dengan membawa data pesanan via push()
-  const handleProceedToCheckout = () => {
-    const orderPayload = [
-      {
-        id: item.id,
-        name: item.name,
-        price: item.price,
-        qty: quantity,
-        imageUri: item.imageUri,
-        note: note,
-        spicyLevel: item.isSpicy ? spicyLevel : undefined,
-      },
-    ];
-
-    router.push({
-      pathname: "/checkout",
-      params: {
-        cartJson: JSON.stringify(orderPayload),
-        totalPrice: (item.price * quantity).toString(),
-      },
-    });
-  };
-
-  const totalPrice = item.price * quantity;
-
   return (
-    <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-        {/* Banner Gambar Menu */}
-        <View style={styles.imageContainer}>
-          <Image source={{ uri: item.imageUri }} style={styles.bannerImage} />
-
-          {/* Tombol Back & Tombol Favorite Mengambang */}
-          <TouchableOpacity style={styles.backFloatingBtn} onPress={handleGoBack}>
-            <Ionicons name="arrow-back" size={20} color="#1e293b" />
-          </TouchableOpacity>
-
-          {/* Toggle Favorite menggunakan useState<boolean> (Modul 2 hal. 7-8) */}
+    <View style={[styles.container, { backgroundColor: colors.canvas }]}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 100 }}>
+        <View style={styles.heroWrap}>
+          <Image source={{ uri: item.imageUri }} style={styles.heroImage} />
           <TouchableOpacity
-            style={styles.favoriteFloatingBtn}
-            onPress={() => setIsFavorite(!isFavorite)}
+            onPress={() => toggleFavorite(item.id)}
+            style={[
+              styles.favFloating,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
           >
             <Ionicons
-              name={isFavorite ? "heart" : "heart-outline"}
-              size={22}
-              color={isFavorite ? "#ef4444" : "#64748b"}
+              name={fav ? 'heart' : 'heart-outline'}
+              size={20}
+              color={fav ? colors.danger : colors.textSecondary}
             />
+          </TouchableOpacity>
+          {pricing.discountPercent > 0 && (
+            <View
+              style={[
+                styles.flashBadge,
+                { backgroundColor: pricing.isFlashSale ? colors.danger : colors.brand },
+              ]}
+            >
+              <Text style={styles.flashBadgeText}>
+                {pricing.isFlashSale ? 'FLASH SALE' : 'PROMO'} -{pricing.discountPercent}%
+              </Text>
+            </View>
+          )}
+        </View>
+
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderBottomColor: colors.border },
+          ]}
+        >
+          <View style={styles.titleRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.category, { color: colors.brandSecondary }]}>
+                {item.category}
+              </Text>
+              <Text style={[styles.name, { color: colors.textPrimary }]}>{item.name}</Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={[styles.price, { color: colors.brand }]}>
+                {formatRupiah(pricing.effectivePrice)}
+              </Text>
+              {pricing.isPromo && (
+                <Text style={[styles.strike, { color: colors.textMuted }]}>
+                  {formatRupiah(item.price)}
+                </Text>
+              )}
+            </View>
+          </View>
+
+          <Text style={[styles.desc, { color: colors.textSecondary }]}>
+            {item.description}
+          </Text>
+
+          <View
+            style={[
+              styles.metaBar,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.metaItem}>
+              <Ionicons name="star" size={14} color={colors.accentAmber} />
+              <Text style={[styles.metaText, { color: colors.textPrimary }]}>
+                {item.rating.toFixed(1)} ({item.reviewCount})
+              </Text>
+            </View>
+            <View style={styles.metaItem}>
+              <Ionicons name="time-outline" size={14} color={colors.textSecondary} />
+              <Text style={[styles.metaText, { color: colors.textPrimary }]}>
+                {item.prepTime}
+              </Text>
+            </View>
+            <View style={styles.metaItem}>
+              <Ionicons name="cube-outline" size={14} color={colors.textSecondary} />
+              <Text style={[styles.metaText, { color: colors.textPrimary }]}>
+                Stok {item.stock}
+              </Text>
+            </View>
+          </View>
+
+          {/* Info Restoran */}
+          <TouchableOpacity
+            onPress={() => router.push(`/restaurant/${restaurant.id}` as any)}
+            style={[
+              styles.restBox,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.border },
+            ]}
+          >
+            <Image source={{ uri: restaurant.imageUri }} style={styles.restThumb} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.restName, { color: colors.textPrimary }]}>
+                {restaurant.name}
+              </Text>
+              <Text style={[styles.restMeta, { color: colors.textMuted }]}>
+                {restaurant.area} · {op.hoursLabel}
+              </Text>
+            </View>
+            <StatusPill restaurant={restaurant} />
           </TouchableOpacity>
         </View>
 
-        {/* Informasi Utama Menu */}
-        <View style={styles.contentCard}>
-          <View style={styles.headerInfo}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.categoryBadge}>{item.category}</Text>
-              <Text style={styles.itemName}>{item.name}</Text>
-            </View>
-            <View>
-              <Text style={styles.itemPrice}>{formatRupiah(item.price)}</Text>
-              <Text style={styles.priceNote}>Harga simulasi</Text>
-            </View>
-          </View>
-
-          {/* Meta Bar: Rating, Durasi Masak, Kalori */}
-          <View style={styles.metaRow}>
-            <View style={styles.metaItem}>
-              <Ionicons name="star" size={16} color="#f59e0b" />
-              <Text style={styles.metaText}>{item.rating > 0 ? `${item.rating} (Rating)` : "Data resep"}</Text>
-            </View>
-            <View style={styles.metaDivider} />
-            <View style={styles.metaItem}>
-              <Ionicons name="time-outline" size={16} color="#0284c7" />
-              <Text style={styles.metaText}>{item.prepTime}</Text>
-            </View>
-            <View style={styles.metaDivider} />
-            <View style={styles.metaItem}>
-              <Ionicons name="flame-outline" size={16} color="#ef4444" />
-              <Text style={styles.metaText}>{item.calories}</Text>
-            </View>
-          </View>
-
-          {/* Deskripsi Lengkap */}
-          <View style={styles.sectionBlock}>
-            <Text style={styles.sectionTitle}>Deskripsi Menu</Text>
-            <Text style={styles.descriptionText}>{item.description}</Text>
-            {item.area ? <Text style={styles.descriptionText}>Asal masakan: {item.area}</Text> : null}
-          </View>
-
-          {item.ingredients && item.ingredients.length > 0 && (
-            <View style={styles.sectionBlock}>
-              <Text style={styles.sectionTitle}>Bahan-bahan</Text>
-              {item.ingredients.map((ingredient, index) => (
-                <Text key={`${item.id}-ingredient-${index}`} style={styles.descriptionText}>
-                  • {ingredient}
-                </Text>
-              ))}
-            </View>
-          )}
-
-          {item.instructions ? (
-            <View style={styles.sectionBlock}>
-              <Text style={styles.sectionTitle}>Cara Membuat</Text>
-              <Text style={styles.descriptionText}>{item.instructions}</Text>
-            </View>
-          ) : null}
-
-          {/* Pengaturan Level Pedas (Jika item.isSpicy) */}
+        {/* Opsi Pedas & Catatan */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderBottomColor: colors.border, marginTop: 10 },
+          ]}
+        >
           {item.isSpicy && (
-            <View style={styles.sectionBlock}>
-              <Text style={styles.sectionTitle}>Pilih Level Pedas 🔥</Text>
+            <View style={{ marginBottom: 14 }}>
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+                Tingkat Kepedasan
+              </Text>
               <View style={styles.levelRow}>
-                {[1, 2, 3, 5].map((lvl) => (
-                  <TouchableOpacity
-                    key={lvl}
-                    style={[
-                      styles.levelChip,
-                      spicyLevel === lvl && styles.levelChipActive,
-                    ]}
-                    onPress={() => setSpicyLevel(lvl)}
-                  >
-                    <Text
+                {[1, 2, 3, 5].map((lvl) => {
+                  const active = spicyLevel === lvl;
+                  return (
+                    <TouchableOpacity
+                      key={lvl}
+                      onPress={() => setSpicyLevel(lvl)}
                       style={[
-                        styles.levelText,
-                        spicyLevel === lvl && styles.levelTextActive,
+                        styles.levelChip,
+                        {
+                          backgroundColor: active ? colors.dangerBg : colors.surfaceSubtle,
+                          borderColor: active ? colors.dangerBorder : colors.border,
+                        },
                       ]}
                     >
-                      Lvl {lvl}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '700',
+                          color: active ? colors.danger : colors.textSecondary,
+                        }}
+                      >
+                        Lvl {lvl}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
           )}
 
-          {/* Input Catatan Pesanan */}
-          <View style={styles.sectionBlock}>
-            <Text style={styles.sectionTitle}>Catatan Khusus (Opsional)</Text>
-            <TextInput
-              style={styles.noteInput}
-              placeholder="Contoh: Sambal dipisah, jangan pakai bawang goreng..."
-              placeholderTextColor="#94a3b8"
-              value={note}
-              onChangeText={setNote}
-              multiline
-              numberOfLines={2}
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+            Catatan (Opsional)
+          </Text>
+          <TextInput
+            value={note}
+            onChangeText={setNote}
+            placeholder="Contoh: sedikit gula, tanpa acar, pisah sambal..."
+            placeholderTextColor={colors.textMuted}
+            multiline
+            style={[
+              styles.noteInput,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+                color: colors.textPrimary,
+              },
+            ]}
+          />
+
+          <View style={styles.qtyRow}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, marginBottom: 0 }]}>
+              Jumlah {cartQty > 0 ? `(di keranjang: ${cartQty})` : ''}
+            </Text>
+            <QuantityStepper
+              qty={qty}
+              size="md"
+              onIncrement={() => setQty((prev) => Math.min(Math.max(1, item.stock), prev + 1))}
+              onDecrement={() => setQty((prev) => Math.max(1, prev - 1))}
             />
           </View>
+        </View>
 
-          {/* Stepper Jumlah Porsi */}
-          <View style={styles.quantitySection}>
-            <Text style={styles.sectionTitle}>Jumlah Pesanan</Text>
-            <View style={styles.stepperContainer}>
-              <TouchableOpacity
-                style={styles.stepperBtn}
-                onPress={() => setQuantity((prev) => Math.max(1, prev - 1))}
+        {/* Ulasan Produk */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderBottomColor: colors.border, marginTop: 10 },
+          ]}
+        >
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+            Ulasan Pembeli ({itemReviews.length})
+          </Text>
+          {itemReviews.length === 0 ? (
+            <Text style={{ fontSize: 12, color: colors.textMuted }}>
+              Belum ada ulasan baru untuk menu ini. Jadilah yang pertama mengulas setelah
+              pesananmu selesai.
+            </Text>
+          ) : (
+            itemReviews.map((rev) => (
+              <View
+                key={rev.id}
+                style={[styles.revItem, { borderTopColor: colors.borderSubtle }]}
               >
-                <Ionicons name="remove" size={18} color="#1e293b" />
-              </TouchableOpacity>
-              <Text style={styles.stepperValue}>{quantity}</Text>
-              <TouchableOpacity
-                style={styles.stepperBtn}
-                onPress={() => setQuantity((prev) => prev + 1)}
-              >
-                <Ionicons name="add" size={18} color="#1e293b" />
-              </TouchableOpacity>
-            </View>
-          </View>
+                <View style={styles.revHeader}>
+                  <Text style={[styles.revUser, { color: colors.textPrimary }]}>
+                    {rev.userName}
+                  </Text>
+                  <Text style={{ color: colors.accentAmber, fontSize: 12 }}>
+                    {'★'.repeat(rev.rating)}
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 10, color: colors.textMuted }}>
+                  {formatRelativeDateTime(rev.createdAt)}
+                </Text>
+                {rev.comment ? (
+                  <Text style={[styles.revText, { color: colors.textSecondary }]}>
+                    {rev.comment}
+                  </Text>
+                ) : null}
+                {rev.photoUri ? (
+                  <Image source={{ uri: rev.photoUri }} style={styles.revPhoto} />
+                ) : null}
+              </View>
+            ))
+          )}
         </View>
       </ScrollView>
 
-      {/* Bottom Bar: Total & Tombol Pesan */}
-      <View style={styles.bottomBar}>
+      {/* Bottom Action Bar */}
+      <View
+        style={[
+          styles.bottomBar,
+          { backgroundColor: colors.surface, borderTopColor: colors.border },
+        ]}
+      >
         <View>
-          <Text style={styles.bottomLabel}>Total Harga</Text>
-          <Text style={styles.bottomPrice}>{formatRupiah(totalPrice)}</Text>
+          <Text style={{ fontSize: 11, color: colors.textMuted }}>Subtotal</Text>
+          <Text style={[styles.bottomPrice, { color: colors.brand }]}>
+            {formatRupiah(totalAdd)}
+          </Text>
         </View>
-
         <TouchableOpacity
-          style={styles.orderButton}
-          activeOpacity={0.85}
-          onPress={handleProceedToCheckout}
+          disabled={!op.canOrder || item.stock <= 0}
+          onPress={handleAdd}
+          style={[
+            styles.orderBtn,
+            {
+              backgroundColor:
+                !op.canOrder || item.stock <= 0 ? colors.surfaceSubtle : colors.brand,
+            },
+          ]}
         >
-          <Ionicons name="bag-check-outline" size={18} color="#ffffff" />
-          <Text style={styles.orderButtonText}>Pesan Sekarang</Text>
+          <Ionicons
+            name="bag-add-outline"
+            size={17}
+            color={!op.canOrder || item.stock <= 0 ? colors.textMuted : '#ffffff'}
+          />
+          <Text
+            style={[
+              styles.orderBtnText,
+              {
+                color:
+                  !op.canOrder || item.stock <= 0 ? colors.textMuted : '#ffffff',
+              },
+            ]}
+          >
+            {item.stock <= 0
+              ? 'Stok Habis'
+              : !op.canOrder
+              ? 'Restoran Tutup'
+              : 'Tambah ke Keranjang'}
+          </Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -253,242 +366,108 @@ export default function DetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#ffffff",
-  },
-  scrollContent: {
-    paddingBottom: 110,
-  },
-  imageContainer: {
-    position: "relative",
-    width: "100%",
-    height: 260,
-    backgroundColor: "#f1f5f9",
-  },
-  bannerImage: {
-    width: "100%",
-    height: "100%",
-  },
-  backFloatingBtn: {
-    position: "absolute",
-    top: 16,
-    left: 16,
-    backgroundColor: "rgba(255, 255, 255, 0.9)",
-    padding: 8,
-    borderRadius: 24,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  favoriteFloatingBtn: {
-    position: "absolute",
-    top: 16,
-    right: 16,
-    backgroundColor: "rgba(255, 255, 255, 0.9)",
-    padding: 8,
-    borderRadius: 24,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  contentCard: {
-    padding: 20,
-    backgroundColor: "#ffffff",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    marginTop: -20,
-  },
-  headerInfo: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginBottom: 12,
-  },
-  categoryBadge: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: "#0284c7",
-    textTransform: "uppercase",
-    marginBottom: 4,
-  },
-  itemName: {
-    fontSize: 22,
-    fontWeight: "800",
-    color: "#0f172a",
-  },
-  priceNote: {
-    color: "#64748b",
-    fontSize: 10,
-    marginTop: 3,
-    textAlign: "right" as const,
-  },
-  itemPrice: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: "#0284c7",
-    marginLeft: 12,
-  },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#f8fafc",
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    marginBottom: 20,
+  container: { flex: 1 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  backBtn: { paddingHorizontal: 18, paddingVertical: 10, borderRadius: 8 },
+  heroWrap: { position: 'relative', height: 240 },
+  heroImage: { width: '100%', height: '100%' },
+  favFloating: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  metaItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flex: 1,
-    justifyContent: "center",
+  flashBadge: {
+    position: 'absolute',
+    bottom: 12,
+    left: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
   },
-  metaText: {
-    fontSize: 12,
-    color: "#475569",
-    fontWeight: "600",
+  flashBadgeText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  card: { padding: 16, borderBottomWidth: 1 },
+  titleRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  category: { fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
+  name: { fontSize: 20, fontWeight: '800', marginTop: 2 },
+  price: { fontSize: 18, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  strike: { fontSize: 12, textDecorationLine: 'line-through' },
+  desc: { fontSize: 13, lineHeight: 19, marginTop: 10 },
+  metaBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginTop: 14,
   },
-  metaDivider: {
-    width: 1,
-    height: 16,
-    backgroundColor: "#cbd5e1",
-  },
-  sectionBlock: {
-    marginBottom: 20,
-  },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#1e293b",
-    marginBottom: 8,
-  },
-  descriptionText: {
-    fontSize: 14,
-    color: "#64748b",
-    lineHeight: 22,
-  },
-  levelRow: {
-    flexDirection: "row",
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  metaText: { fontSize: 12, fontWeight: '700' },
+  restBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginTop: 12,
   },
+  restThumb: { width: 42, height: 42, borderRadius: 8 },
+  restName: { fontSize: 13, fontWeight: '700' },
+  restMeta: { fontSize: 11 },
+  sectionTitle: { fontSize: 14, fontWeight: '700', marginBottom: 8 },
+  levelRow: { flexDirection: 'row', gap: 8 },
   levelChip: {
     flex: 1,
     paddingVertical: 8,
-    borderRadius: 10,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    backgroundColor: "#f8fafc",
-    alignItems: "center",
-  },
-  levelChipActive: {
-    backgroundColor: "#ef4444",
-    borderColor: "#ef4444",
-  },
-  levelText: {
-    fontSize: 13,
-    color: "#64748b",
-    fontWeight: "600",
-  },
-  levelTextActive: {
-    color: "#ffffff",
-    fontWeight: "700",
+    alignItems: 'center',
   },
   noteInput: {
-    backgroundColor: "#f8fafc",
     borderWidth: 1,
-    borderColor: "#e2e8f0",
-    borderRadius: 12,
-    padding: 12,
-    fontSize: 13,
-    color: "#1e293b",
-    textAlignVertical: "top",
-  },
-  quantitySection: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: "#f1f5f9",
-  },
-  stepperContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "#f1f5f9",
     borderRadius: 10,
-    padding: 4,
-    gap: 12,
+    padding: 11,
+    fontSize: 13,
+    minHeight: 60,
+    textAlignVertical: 'top',
   },
-  stepperBtn: {
-    backgroundColor: "#ffffff",
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    justifyContent: "center",
-    alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 1,
+  qtyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 16,
   },
-  stepperValue: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: "#0f172a",
-    minWidth: 20,
-    textAlign: "center",
-  },
+  revItem: { paddingTop: 10, marginTop: 10, borderTopWidth: 1, gap: 3 },
+  revHeader: { flexDirection: 'row', justifyContent: 'space-between' },
+  revUser: { fontSize: 12, fontWeight: '700' },
+  revText: { fontSize: 12, lineHeight: 17, marginTop: 2 },
+  revPhoto: { width: 100, height: 100, borderRadius: 8, marginTop: 6 },
   bottomBar: {
-    position: "absolute",
+    position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: "#ffffff",
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderTopWidth: 1,
-    borderTopColor: "#e2e8f0",
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  bottomLabel: {
-    fontSize: 11,
-    color: "#64748b",
-    fontWeight: "500",
-  },
-  bottomPrice: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: "#0284c7",
-  },
-  orderButton: {
-    backgroundColor: "#0284c7",
-    flexDirection: "row",
-    alignItems: "center",
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
     paddingVertical: 12,
-    paddingHorizontal: 22,
-    borderRadius: 12,
+    borderTopWidth: 1,
+  },
+  bottomPrice: { fontSize: 17, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  orderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
-    shadowColor: "#0284c7",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 3,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 10,
   },
-  orderButtonText: {
-    color: "#ffffff",
-    fontWeight: "700",
-    fontSize: 14,
-  },
+  orderBtnText: { fontSize: 13, fontWeight: '700' },
 });
-

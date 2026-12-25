@@ -11,77 +11,77 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthContext';
-
-// ============================================================================
-// Autentikasi Pengguna: Sign In & Sign Up dengan Supabase Auth + SecureStore
-// ============================================================================
+import { useAppTheme } from '@/context/ThemeContext';
 
 export default function LoginScreen() {
   const router = useRouter();
   const { signIn, signUp } = useAuth();
+  const { colors } = useAppTheme();
 
-  const [isRegistering, setIsRegistering] = useState<boolean>(false);
-  const [email, setEmail] = useState<string>('');
-  const [password, setPassword] = useState<string>('');
-  const [callsign, setCallsign] = useState<string>('');
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isRegistering, setIsRegistering] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [callsign, setCallsign] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleAuth = async () => {
     setErrorMessage(null);
-
-    // 1. Validasi Input Dasar
     const cleanEmail = email.trim();
-    if (!cleanEmail) {
-      setErrorMessage('Alamat email wajib diisi.');
+    const cleanPassword = password.trim();
+    const cleanCallsign = callsign.trim();
+
+    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+      setErrorMessage('Masukkan alamat email yang valid.');
       return;
     }
-    if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
-      setErrorMessage('Format email tidak valid (contoh: user@email.com).');
-      return;
-    }
-    if (password.length < 6) {
+    if (cleanPassword.length < 6) {
       setErrorMessage('Kata sandi minimal 6 karakter.');
       return;
     }
-    if (isRegistering && !callsign.trim()) {
-      setErrorMessage('Nama lengkap atau panggilan wajib diisi.');
+    if (isRegistering && !cleanCallsign) {
+      setErrorMessage('Nama lengkap wajib diisi.');
       return;
     }
 
     setIsLoading(true);
-
     try {
       if (isRegistering) {
-        // Mode 1: Registrasi Akun Baru
-        const result = await signUp(cleanEmail, password, callsign.trim());
+        const result = await signUp(cleanEmail, cleanPassword, cleanCallsign, 'customer');
         if (result.error) {
-          setErrorMessage(result.error.message || 'Gagal mendaftarkan akun baru.');
+          const msg = result.error.message || '';
+          setErrorMessage(
+            msg.toLowerCase().includes('already registered')
+              ? 'Email sudah terdaftar. Silakan masuk.'
+              : msg || 'Gagal mendaftarkan akun baru.'
+          );
         } else {
           Alert.alert(
-            'Pendaftaran Berhasil 🎉',
-            'Akun Anda telah berhasil dibuat! Silakan masuk dengan email dan kata sandi Anda.',
+            'Pendaftaran Berhasil',
+            'Akun berhasil dibuat. Silakan masuk dengan email dan kata sandi kamu.',
             [{ text: 'OK', onPress: () => setIsRegistering(false) }]
           );
         }
       } else {
-        // Mode 2: Masuk / Sign In Akun Terdaftar
-        const result = await signIn(cleanEmail, password);
+        const result = await signIn(cleanEmail, cleanPassword);
         if (result.error) {
-          setErrorMessage(
-            result.error.message.includes('Invalid login credentials')
-              ? 'Kredensial login tidak valid. Periksa email atau kata sandi Anda.'
-              : result.error.message
-          );
+          const msg = result.error.message || '';
+          if (msg.includes('Invalid login credentials')) {
+            setErrorMessage('Email atau kata sandi tidak sesuai.');
+          } else if (msg.includes('Email not confirmed')) {
+            setErrorMessage('Email belum dikonfirmasi di Supabase Dashboard.');
+          } else {
+            setErrorMessage(msg || 'Gagal masuk. Periksa koneksi internet.');
+          }
         } else {
-          router.replace('/');
+          router.replace('/(tabs)' as any);
         }
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'Terjadi kesalahan sistem autentikasi.');
+      setErrorMessage(err?.message || 'Terjadi kesalahan autentikasi.');
     } finally {
       setIsLoading(false);
     }
@@ -90,112 +90,148 @@ export default function LoginScreen() {
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={styles.keyboardContainer}
+      style={[styles.container, { backgroundColor: colors.canvas }]}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.authBox}>
-          {/* Badge Sub-header */}
-          <View style={styles.badgeRow}>
-            <Ionicons name="shield-checkmark" size={14} color="#38bdf8" />
-            <Text style={styles.badgeText}>AUTENTIKASI PENGGUNA</Text>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <View
+            style={[
+              styles.logoBadge,
+              { backgroundColor: colors.brandSubtle, borderColor: colors.brandBorder },
+            ]}
+          >
+            <Ionicons name="restaurant-outline" size={20} color={colors.brand} />
+            <Text style={[styles.logoText, { color: colors.brand }]}>KAFE KODING</Text>
           </View>
 
-          <Text style={styles.mainTitle}>
-            {isRegistering ? 'Daftar Akun Baru' : 'Masuk ke Kafe Koding'}
+          <Text style={[styles.title, { color: colors.textPrimary }]}>
+            {isRegistering ? 'Buat Akun Baru' : 'Masuk ke Akunmu'}
           </Text>
-          <Text style={styles.subTitle}>
+          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
             {isRegistering
-              ? 'Daftarkan nama dan email Anda untuk memulai'
-              : 'Silakan masukkan email dan kata sandi Anda'}
+              ? 'Daftar untuk memesan makanan dari restoran sekitar UMM'
+              : 'Pesan makanan & minuman favoritmu dengan cepat'}
           </Text>
 
-          {/* Banner Error jika autentikasi gagal */}
           {errorMessage && (
-            <View style={styles.errorBanner}>
-              <Ionicons name="alert-circle" size={18} color="#ef4444" />
-              <Text style={styles.errorBannerText}>{errorMessage}</Text>
+            <View
+              style={[
+                styles.errorBox,
+                { backgroundColor: colors.dangerBg, borderColor: colors.dangerBorder },
+              ]}
+            >
+              <Ionicons name="alert-circle-outline" size={16} color={colors.danger} />
+              <Text style={[styles.errorText, { color: colors.danger }]}>
+                {errorMessage}
+              </Text>
             </View>
           )}
 
-          {/* Input Nama (Hanya saat registrasi) */}
           {isRegistering && (
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>NAMA LENGKAP</Text>
+            <View style={styles.field}>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>
+                NAMA LENGKAP
+              </Text>
               <TextInput
-                style={styles.textInput}
-                placeholder="Contoh: Rizqi Maulana"
-                placeholderTextColor="#64748b"
                 value={callsign}
                 onChangeText={setCallsign}
-                autoCapitalize="words"
-                autoCorrect={false}
+                placeholder="Contoh: Budi Santoso"
+                placeholderTextColor={colors.textMuted}
                 editable={!isLoading}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                    color: colors.textPrimary,
+                  },
+                ]}
               />
             </View>
           )}
 
-          {/* Input Email */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>EMAIL</Text>
+          <View style={styles.field}>
+            <Text style={[styles.label, { color: colors.textSecondary }]}>EMAIL</Text>
             <TextInput
-              style={styles.textInput}
-              placeholder="nama@email.com"
-              placeholderTextColor="#64748b"
               value={email}
               onChangeText={setEmail}
+              placeholder="nama@email.com"
+              placeholderTextColor={colors.textMuted}
               keyboardType="email-address"
               autoCapitalize="none"
               autoCorrect={false}
               editable={!isLoading}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                  color: colors.textPrimary,
+                },
+              ]}
             />
           </View>
 
-          {/* Input Kata Sandi */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>KATA SANDI</Text>
+          <View style={styles.field}>
+            <Text style={[styles.label, { color: colors.textSecondary }]}>
+              KATA SANDI
+            </Text>
             <TextInput
-              style={styles.textInput}
-              placeholder="Minimal 6 karakter..."
-              placeholderTextColor="#64748b"
               value={password}
               onChangeText={setPassword}
+              placeholder="Minimal 6 karakter"
+              placeholderTextColor={colors.textMuted}
               secureTextEntry
               autoCapitalize="none"
               editable={!isLoading}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                  color: colors.textPrimary,
+                },
+              ]}
             />
           </View>
 
-          {/* Tombol Eksekusi Autentikasi */}
           <TouchableOpacity
-            style={[styles.actionButton, isLoading && styles.actionButtonDisabled]}
-            onPress={handleAuth}
+            onPress={() => void handleAuth()}
             disabled={isLoading}
-            activeOpacity={0.8}
+            style={[
+              styles.submitBtn,
+              { backgroundColor: colors.brand, opacity: isLoading ? 0.7 : 1 },
+            ]}
           >
             {isLoading ? (
-              <ActivityIndicator color="#0f172a" />
+              <ActivityIndicator size="small" color="#fff" />
             ) : (
-              <Text style={styles.actionButtonText}>
-                {isRegistering ? 'Daftar Akun' : 'Masuk Sekarang'}
+              <Text style={styles.submitText}>
+                {isRegistering ? 'Daftar' : 'Masuk'}
               </Text>
             )}
           </TouchableOpacity>
 
-          {/* Switch Mode Login / Register */}
           <TouchableOpacity
-            style={styles.toggleModeButton}
             onPress={() => {
-              setIsRegistering(!isRegistering);
+              setIsRegistering((v) => !v);
               setErrorMessage(null);
             }}
-            disabled={isLoading}
+            style={styles.toggleBtn}
           >
-            <Text style={styles.toggleModeText}>
-              {isRegistering ? (
-                <>Sudah memiliki akun? <Text style={styles.linkText}>Masuk di sini</Text></>
-              ) : (
-                <>Belum memiliki akun? <Text style={styles.linkText}>Daftar di sini</Text></>
-              )}
+            <Text style={{ fontSize: 13, color: colors.textSecondary }}>
+              {isRegistering ? 'Sudah punya akun? ' : 'Belum punya akun? '}
+              <Text style={{ color: colors.brand, fontWeight: '700' }}>
+                {isRegistering ? 'Masuk' : 'Daftar sekarang'}
+              </Text>
             </Text>
           </TouchableOpacity>
         </View>
@@ -205,120 +241,60 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  keyboardContainer: {
-    flex: 1,
-    backgroundColor: '#0a0f1d',
-  },
-  scrollContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    padding: 24,
-  },
-  authBox: {
-    backgroundColor: '#111827',
-    borderRadius: 20,
-    padding: 24,
+  container: { flex: 1 },
+  scroll: { flexGrow: 1, justifyContent: 'center', padding: 20, alignItems: 'center' },
+  card: {
+    width: '100%',
+    maxWidth: 420,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#1f2937',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.4,
-    shadowRadius: 16,
-    elevation: 8,
+    padding: 24,
   },
-  badgeRow: {
+  logoBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     alignSelf: 'center',
-    backgroundColor: '#1e293b',
     paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 20,
-    marginBottom: 12,
-  },
-  badgeText: {
-    color: '#38bdf8',
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1,
-  },
-  mainTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#f9fafb',
-    textAlign: 'center',
-  },
-  subTitle: {
-    fontSize: 13,
-    color: '#9ca3af',
-    textAlign: 'center',
-    marginTop: 6,
-    marginBottom: 20,
-  },
-  errorBanner: {
-    backgroundColor: '#451a1a',
-    borderColor: '#dc2626',
+    paddingVertical: 6,
+    borderRadius: 999,
     borderWidth: 1,
-    borderRadius: 10,
-    padding: 10,
+    marginBottom: 14,
+  },
+  logoText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8 },
+  title: { fontSize: 22, fontWeight: '800', textAlign: 'center' },
+  subtitle: {
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 18,
+    lineHeight: 18,
+  },
+  errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 16,
-  },
-  errorBannerText: {
-    color: '#fca5a5',
-    fontSize: 12,
-    fontWeight: '600',
-    flex: 1,
-  },
-  inputGroup: {
-    marginBottom: 16,
-  },
-  inputLabel: {
-    color: '#9ca3af',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-    marginBottom: 6,
-  },
-  textInput: {
-    backgroundColor: '#1f2937',
-    borderRadius: 10,
+    padding: 10,
+    borderRadius: 9,
     borderWidth: 1,
-    borderColor: '#374151',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: '#f9fafb',
+    marginBottom: 14,
+  },
+  errorText: { flex: 1, fontSize: 12, fontWeight: '600' },
+  field: { marginBottom: 12 },
+  label: { fontSize: 10, fontWeight: '700', letterSpacing: 0.6, marginBottom: 5 },
+  input: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
     fontSize: 14,
   },
-  actionButton: {
-    backgroundColor: '#f9fafb',
-    borderRadius: 12,
-    paddingVertical: 14,
+  submitBtn: {
+    paddingVertical: 13,
+    borderRadius: 10,
     alignItems: 'center',
-    justifyContent: 'center',
     marginTop: 8,
   },
-  actionButtonDisabled: {
-    opacity: 0.6,
-  },
-  actionButtonText: {
-    color: '#0f172a',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  toggleModeButton: {
-    marginTop: 18,
-    alignItems: 'center',
-  },
-  toggleModeText: {
-    color: '#9ca3af',
-    fontSize: 13,
-  },
-  linkText: {
-    color: '#38bdf8',
-    fontWeight: '700',
-  },
+  submitText: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  toggleBtn: { marginTop: 16, alignItems: 'center' },
 });

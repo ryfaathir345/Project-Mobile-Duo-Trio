@@ -1,169 +1,172 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { AuthProvider, useAuth } from '../context/AuthContext';
-
-// ============================================================================
-// CODELAB 4: Penjaga Gerbang (AuthContext & Route Guard Navigation)
-// Mengamankan rute aplikasi dengan useSegments() dan sesi Supabase terenkripsi
-// ============================================================================
+import * as Notifications from 'expo-notifications';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { MarketplaceProvider } from '@/context/MarketplaceContext';
+import { ThemeProvider, useAppTheme } from '@/context/ThemeContext';
+import { AnimatedIntro } from '@/components/AnimatedIntro';
+import type { NotificationPayload } from '@/services/notificationService';
 
 function RootLayoutNav() {
   const { session, isLoading } = useAuth();
+  const { colors, isDark } = useAppTheme();
   const segments = useSegments();
   const router = useRouter();
+  const [showIntro, setShowIntro] = useState(true);
 
   useEffect(() => {
-    // 1. Loading Shield: Hindari pengalihan prematur saat sesi sedang dihidrasi
     if (isLoading) return;
 
-    // Periksa apakah rute saat ini berada dalam grup (auth)
     const currentSegments = segments as string[];
-    const inAuthGroup = currentSegments[0] === '(auth)' || currentSegments[0] === 'login';
+    const inAuthGroup =
+      currentSegments[0] === '(auth)' || currentSegments[0] === 'login';
 
-    // 2. Navigation Guard Rules (Modul 4 Hal. 22-24)
     if (!session && !inAuthGroup) {
-      // User belum terautentikasi dan mencoba akses area privat -> Arahkan ke Login
       router.replace('/(auth)/login' as any);
     } else if (session && inAuthGroup) {
-      // User sudah login dan masih di layar login -> Arahkan ke Markas Utama /
-      router.replace('/' as any);
+      router.replace('/(tabs)' as any);
     }
   }, [session, isLoading, segments, router]);
 
-  // Tampilkan layar loading halus untuk menghilangkan flicker tata letak
+  useEffect(() => {
+    const routeFromPayload = (payload: NotificationPayload) => {
+      if (payload.orderId) {
+        router.push(`/order/${payload.orderId}` as any);
+        return;
+      }
+      const destination = payload.screen ?? payload.targetScreen ?? '/(tabs)';
+      if (
+        destination.startsWith('/order/') ||
+        destination === '/notifications' ||
+        destination === '/(tabs)/orders' ||
+        destination === '/(tabs)'
+      ) {
+        router.push(destination as any);
+      } else {
+        router.push('/(tabs)' as any);
+      }
+    };
+
+    const responseSubscription =
+      Notifications.addNotificationResponseReceivedListener((response) => {
+        const payload = response.notification.request.content
+          .data as NotificationPayload;
+        routeFromPayload(payload);
+      });
+
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response) {
+          const payload = response.notification.request.content
+            .data as NotificationPayload;
+          routeFromPayload(payload);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      responseSubscription.remove();
+    };
+  }, [router]);
+
   if (isLoading) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#38bdf8" />
-        <Text style={styles.loadingText}>Memeriksa Sesi Pengguna...</Text>
-        <Text style={styles.loadingSubtext}>Penyimpanan Terenkripsi Hardware (SecureStore)</Text>
+      <View style={[styles.loadingContainer, { backgroundColor: colors.canvas }]}>
+        <ActivityIndicator size="large" color={colors.brand} />
+        <Text style={[styles.loadingText, { color: colors.textPrimary }]}>
+          Menyiapkan Kafe Koding Marketplace...
+        </Text>
       </View>
     );
   }
 
   return (
     <>
-      <StatusBar style="dark" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
-          headerStyle: {
-            backgroundColor: '#ffffff',
-          },
-          headerTintColor: '#1e293b',
-          headerTitleStyle: {
-            fontWeight: 'bold',
-            fontSize: 18,
-          },
+          headerStyle: { backgroundColor: colors.surface },
+          headerTintColor: colors.textPrimary,
+          headerTitleStyle: { fontWeight: '700', fontSize: 16 },
           headerShadowVisible: false,
-          contentStyle: {
-            backgroundColor: '#f8fafc',
-          },
+          contentStyle: { backgroundColor: colors.canvas },
         }}
       >
-        {/* Screen Autentikasi (Codelab 3) */}
+        <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
+        <Stack.Screen name="login" options={{ headerShown: false }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen
-          name="(auth)/login"
-          options={{
-            headerShown: false,
-          }}
+          name="restaurant/[id]"
+          options={{ title: 'Detail Restoran', headerBackTitle: 'Kembali' }}
         />
-        <Stack.Screen
-          name="login"
-          options={{
-            headerShown: false,
-          }}
-        />
-
-        {/* Screen 1: Halaman Utama (Katalog Menu Kafe Koding & Command HQ) */}
-        <Stack.Screen
-          name="index"
-          options={{
-            title: 'Kafe Koding ☕',
-            headerTitleAlign: 'center',
-          }}
-        />
-
-        {/* Screen: Tugas & Pesanan Cloud Database */}
-        <Stack.Screen
-          name="missions"
-          options={{
-            title: 'Tugas & Pesanan Cloud 📋',
-            headerTitleAlign: 'center',
-            headerStyle: { backgroundColor: '#0f172a' },
-            headerTintColor: '#f8fafc',
-          }}
-        />
-
-        {/* Screen: Hardware Encrypted Vault Demo */}
-        <Stack.Screen
-          name="vault"
-          options={{
-            title: 'Brankas Token Terenkripsi 🔐',
-            headerTitleAlign: 'center',
-            headerStyle: { backgroundColor: '#0f172a' },
-            headerTintColor: '#f8fafc',
-          }}
-        />
-
-        {/* Screen 2: Halaman Detail Menu */}
         <Stack.Screen
           name="detail"
-          options={{
-            title: 'Detail Menu',
-            headerTitleAlign: 'center',
-            headerBackTitle: 'Menu',
-          }}
+          options={{ title: 'Detail Menu', headerBackTitle: 'Kembali' }}
         />
-
-        {/* Screen 3: Halaman Konfirmasi Pesanan / Checkout */}
         <Stack.Screen
           name="checkout"
-          options={{
-            title: 'Konfirmasi Pesanan',
-            headerTitleAlign: 'center',
-            headerBackTitle: 'Kembali',
-          }}
+          options={{ title: 'Checkout Pesanan', headerBackTitle: 'Kembali' }}
         />
-
-        {/* Screen 4: Halaman Order Success */}
         <Stack.Screen
           name="order-success"
-          options={{
-            title: 'Pesanan Diterima',
-            headerTitleAlign: 'center',
-            headerBackVisible: false,
-          }}
+          options={{ title: 'Pesanan Dibuat', headerBackVisible: false }}
         />
-
-        {/* Screen Demo Tema Dark Mode */}
         <Stack.Screen
-          name="codelab1"
-          options={{
-            title: 'Demo Tema Dark Mode',
-            headerTitleAlign: 'center',
-          }}
+          name="order/[id]"
+          options={{ title: 'Detail Pesanan', headerBackTitle: 'Pesanan' }}
         />
-
-        {/* Screen Filter Hitam Putih */}
         <Stack.Screen
-          name="filter"
-          options={{
-            title: 'Filter Hitam Putih',
-            headerTitleAlign: 'center',
-          }}
+          name="addresses"
+          options={{ title: 'Alamat Pengiriman', headerBackTitle: 'Kembali' }}
+        />
+        <Stack.Screen
+          name="vouchers"
+          options={{ title: 'Voucher & Promo', headerBackTitle: 'Kembali' }}
+        />
+        <Stack.Screen
+          name="flash-sale"
+          options={{ title: 'Flash Sale', headerBackTitle: 'Beranda' }}
+        />
+        <Stack.Screen
+          name="notifications"
+          options={{ title: 'Notifikasi Pesanan', headerBackTitle: 'Kembali' }}
+        />
+        <Stack.Screen
+          name="settings"
+          options={{ title: 'Pengaturan', headerBackTitle: 'Akun' }}
+        />
+        <Stack.Screen
+          name="review-form"
+          options={{ title: 'Tulis Ulasan', headerBackTitle: 'Pesanan' }}
+        />
+        <Stack.Screen
+          name="camera"
+          options={{ title: 'Kamera', headerBackTitle: 'Kembali' }}
+        />
+        <Stack.Screen
+          name="admin/index"
+          options={{ title: 'Dashboard Admin', headerBackTitle: 'Akun' }}
         />
       </Stack>
+      {showIntro && <AnimatedIntro onFinish={() => setShowIntro(false)} />}
     </>
   );
 }
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <RootLayoutNav />
-    </AuthProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <MarketplaceProvider>
+            <RootLayoutNav />
+          </MarketplaceProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 
@@ -172,17 +175,10 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#0a0f1d',
   },
   loadingText: {
-    color: '#f8fafc',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
-    marginTop: 16,
-  },
-  loadingSubtext: {
-    color: '#64748b',
-    fontSize: 11,
-    marginTop: 4,
+    marginTop: 14,
   },
 });

@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "209564768026",
+    "project_id": "armeu-27928",
+    "storage_bucket": "armeu-27928.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:209564768026:android:a428c409342ad03f753ea3",
+        "android_client_info": {
+          "package_name": "com.armeu.kafekoding"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCAY43qWtRdr9AlmNu5Fvd9czT4urlckWw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:209564768026:android:fbd32949a1807873753ea3",
+        "android_client_info": {
+          "package_name": "com.codelab.animehunter"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCAY43qWtRdr9AlmNu5Fvd9czT4urlckWw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

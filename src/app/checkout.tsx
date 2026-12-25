@@ -1,443 +1,772 @@
-import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
-} from "react-native";
-import { useAuth } from "@/context/AuthContext";
-import { createMission, saveOrderToCloud } from "@/services/missionService";
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useAppTheme } from '@/context/ThemeContext';
+import { useAuth } from '@/context/AuthContext';
+import { useMarketplace } from '@/context/MarketplaceContext';
+import { QuantityStepper, StatusPill } from '@/components/MarketplaceUI';
+import { formatRupiah } from '@/lib/pricing';
+import { getRestaurantOperationalStatus } from '@/lib/time';
+import type { PaymentMethodId } from '@/types/marketplace';
 
-interface CheckoutItem {
-  id: string;
-  name: string;
-  price: number;
-  qty: number;
-  imageUri: string;
-  note?: string;
-  spicyLevel?: number;
-}
+const PAYMENT_METHODS: {
+  id: PaymentMethodId;
+  label: string;
+  desc: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  {
+    id: 'qris',
+    label: 'QRIS',
+    desc: 'Pembayaran instan melalui kode QR',
+    icon: 'qr-code-outline',
+  },
+  {
+    id: 'ewallet',
+    label: 'E-Wallet',
+    desc: 'Pembayaran cepat dari dompet digital',
+    icon: 'wallet-outline',
+  },
+  {
+    id: 'bank_transfer',
+    label: 'Transfer Bank',
+    desc: 'Virtual account dengan konfirmasi otomatis',
+    icon: 'business-outline',
+  },
+  {
+    id: 'cod',
+    label: 'Bayar di Tempat (COD)',
+    desc: 'Bayar tunai saat pesanan tiba di lokasi',
+    icon: 'cash-outline',
+  },
+];
 
 export default function CheckoutScreen() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { colors } = useAppTheme();
+  const { profile } = useAuth();
+  const {
+    now,
+    cart,
+    cartRestaurant,
+    selectedAddress,
+    selectedVoucher,
+    getShippingForRestaurant,
+    getCheckoutBreakdown,
+    incrementCartItem,
+    decrementCartItem,
+    removeFromCart,
+    clearVoucher,
+    createOrder,
+  } = useMarketplace();
 
-  // =========================================================================
-  // 1. KRITERIA PENILAIAN MODUL 2: USELOCALPARAMS()
-  // =========================================================================
-  const params = useLocalSearchParams<{ cartJson?: string; totalPrice?: string }>();
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodId>('qris');
+  const [orderNote, setOrderNote] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showQrisModal, setShowQrisModal] = useState(false);
 
-  let items: CheckoutItem[] = [];
-  if (params.cartJson) {
-    try {
-      items = JSON.parse(params.cartJson);
-    } catch {
-      items = [];
-    }
+  if (cart.length === 0 || !cartRestaurant) {
+    return (
+      <View style={[styles.emptyContainer, { backgroundColor: colors.canvas }]}>
+        <Ionicons name="bag-handle-outline" size={48} color={colors.textMuted} />
+        <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+          Keranjang Masih Kosong
+        </Text>
+        <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+          Pilih makanan atau minuman favoritmu dari katalog untuk mulai memesan.
+        </Text>
+        <TouchableOpacity
+          onPress={() => router.replace('/(tabs)' as any)}
+          style={[styles.emptyBtn, { backgroundColor: colors.brand }]}
+        >
+          <Text style={styles.emptyBtnText}>Lihat Katalog</Text>
+        </TouchableOpacity>
+      </View>
+    );
   }
 
-  // =========================================================================
-  // 2. KRITERIA PENILAIAN MODUL 2: HOOK USESTATE
-  // =========================================================================
-  const [customerName, setCustomerName] = useState<string>("Rizqi");
-  const [tableNumber, setTableNumber] = useState<string>("07");
-  const [paymentMethod, setPaymentMethod] = useState<"QRIS" | "Tunai" | "Debit">("QRIS");
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const opStatus = getRestaurantOperationalStatus(
+    cartRestaurant.operatingHours,
+    cartRestaurant.isTemporarilyClosed,
+    now
+  );
+  const shippingInfo = getShippingForRestaurant(cartRestaurant.id);
+  const breakdown = getCheckoutBreakdown();
 
-  const formatRupiah = (val: number) => `Rp ${val.toLocaleString("id-ID")}`;
+  const finalizeOrder = async () => {
+    setIsSubmitting(true);
+    try {
+      const res = await createOrder({
+        paymentMethod,
+        orderNote,
+        customerName: profile.name,
+        customerPhone: profile.phone,
+      });
+      if (!res.ok || !res.order) {
+        Alert.alert('Pesanan Gagal Dibuat', res.error ?? 'Silakan periksa kembali pesananmu.');
+        return;
+      }
 
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const tax = Math.round(subtotal * 0.1); // PPN 10%
-  const total = subtotal + tax;
-
-  // =========================================================================
-  // 3. KRITERIA PENILAIAN MODUL 2: ROUTER.BACK()
-  // =========================================================================
-  const handleBackToMenu = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace("/");
+      router.replace({
+        pathname: '/order-success',
+        params: { orderId: res.order.id },
+      } as any);
+    } finally {
+      setIsSubmitting(false);
+      setShowQrisModal(false);
     }
   };
 
-  // =========================================================================
-  // 4. KRITERIA PENILAIAN MODUL 2: ROUTER.REPLACE()
-  // Dijelaskan pada Modul 2 hal. 33:
-  // "router.replace() menggantikan screen saat ini di dalam stack...
-  //  Metode ini juga cocok digunakan pada halaman penyelesaian pesanan setelah proses checkout."
-  // =========================================================================
-  const handleConfirmOrder = () => {
-    if (!customerName.trim()) {
-      Alert.alert("Data Belum Lengkap", "Silakan masukkan nama pemesan.");
+  const handlePlaceOrder = () => {
+    if (!selectedAddress) {
+      Alert.alert('Alamat Belum Dipilih', 'Silakan pilih atau tambahkan alamat pengiriman terlebih dahulu.');
+      return;
+    }
+    if (!opStatus.canOrder) {
+      Alert.alert(
+        'Restoran Sedang Tutup',
+        `${cartRestaurant.name} sedang ${opStatus.label.toLowerCase()}. Checkout tidak tersedia saat ini.`
+      );
       return;
     }
 
-    setIsProcessing(true);
-
-    // Simulasi proses transaksi perbankan / pembayaran (800ms)
-    setTimeout(() => {
-      setIsProcessing(false);
-
-      const orderId = `KAFE-${Math.floor(1000 + Math.random() * 9000)}`;
-
-      // Menyimpan pesanan ke Cloud Database Supabase (Codelab 5 Cloud CRUD)
-      const summaryText = items.map((i) => `${i.qty}x ${i.name}`).join(", ");
-      void saveOrderToCloud(summaryText, total, user?.id);
-      void createMission(
-        `Pesanan ${orderId} (Meja ${tableNumber}): ${summaryText}`,
-        Math.round(total / 1000),
-        user?.id
-      ).catch(() => {});
-
-      // Navigasi dengan REPLACE sehingga layar checkout dihapus dari riwayat navigasi
-      router.replace({
-        pathname: "/order-success",
-        params: {
-          orderId: orderId,
-          customerName: customerName,
-          tableNumber: tableNumber,
-          totalPaid: total.toString(),
-          method: paymentMethod,
-        },
-      });
-    }, 800);
+    if (paymentMethod === 'qris') {
+      setShowQrisModal(true);
+      return;
+    }
+    void finalizeOrder();
   };
 
   return (
-    <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
-        {/* Ringkasan Meja & Pemesan */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Informasi Pemesan</Text>
-          <View style={styles.inputRow}>
-            <View style={{ flex: 2, marginRight: 10 }}>
-              <Text style={styles.inputLabel}>Nama Pelanggan</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="Nama Anda"
-                value={customerName}
-                onChangeText={setCustomerName}
-              />
+    <View style={[styles.container, { backgroundColor: colors.canvas }]}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ padding: 14, paddingBottom: 110, gap: 12 }}
+      >
+        {/* 1. Alamat Pengiriman */}
+        <TouchableOpacity
+          onPress={() => router.push('/addresses' as any)}
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.cardHeader}>
+            <View style={styles.headerLeft}>
+              <Ionicons name="location" size={18} color={colors.brand} />
+              <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+                Alamat Pengiriman
+              </Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.inputLabel}>No. Meja</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="Meja"
-                value={tableNumber}
-                onChangeText={setTableNumber}
-                keyboardType="numeric"
-              />
-            </View>
+            <Text style={[styles.linkText, { color: colors.brand }]}>Ubah</Text>
           </View>
+          {selectedAddress ? (
+            <View style={{ marginTop: 6, gap: 2 }}>
+              <Text style={[styles.addrLabel, { color: colors.textPrimary }]}>
+                {selectedAddress.label} · {selectedAddress.area}
+              </Text>
+              <Text style={[styles.addrText, { color: colors.textSecondary }]}>
+                {selectedAddress.fullAddress}
+              </Text>
+              <Text style={[styles.addrMeta, { color: colors.textMuted }]}>
+                {selectedAddress.recipientName} ({selectedAddress.phone}) · Estimasi jarak{' '}
+                {shippingInfo.distanceKm.toFixed(1)} km
+              </Text>
+            </View>
+          ) : (
+            <Text style={{ fontSize: 12, color: colors.danger, marginTop: 6 }}>
+              Ketuk untuk memilih alamat pengiriman
+            </Text>
+          )}
+        </TouchableOpacity>
+
+        {/* 2. Informasi Restoran */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.cardHeader}>
+            <View style={styles.headerLeft}>
+              <Ionicons name="storefront-outline" size={18} color={colors.brand} />
+              <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+                {cartRestaurant.name}
+              </Text>
+            </View>
+            <StatusPill restaurant={cartRestaurant} />
+          </View>
+          <Text style={[styles.smallNote, { color: colors.textMuted, marginTop: 4 }]}>
+            Satu pesanan hanya berlaku untuk satu restoran · {opStatus.hoursLabel}
+          </Text>
+          {!opStatus.canOrder && (
+            <View
+              style={[
+                styles.warningBox,
+                { backgroundColor: colors.dangerBg, borderColor: colors.dangerBorder },
+              ]}
+            >
+              <Ionicons name="warning-outline" size={16} color={colors.danger} />
+              <Text style={[styles.warningText, { color: colors.danger }]}>
+                Restoran sedang {opStatus.label.toLowerCase()}. Checkout dinonaktifkan hingga restoran buka.
+              </Text>
+            </View>
+          )}
         </View>
 
-        {/* Daftar Pesanan */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Rincian Menu ({items.length} Macam)</Text>
-          {items.map((item, index) => (
-            <View key={`${item.id}-${index}`} style={styles.itemRow}>
-              <Image source={{ uri: item.imageUri }} style={styles.itemThumb} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.itemName}>{item.name}</Text>
-                <Text style={styles.itemSubtext}>
-                  {item.qty}x @ {formatRupiah(item.price)}
-                  {item.spicyLevel ? ` • Lvl ${item.spicyLevel}` : ""}
-                </Text>
-                {item.note ? (
-                  <Text style={styles.itemNoteText}>Catatan: {item.note}</Text>
+        {/* 3 & 4. Daftar Makanan & Jumlah (+/- dan hapus) */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary, marginBottom: 8 }]}>
+            Daftar Makanan ({cart.length} item)
+          </Text>
+
+          {cart.map((item, idx) => (
+            <View
+              key={item.id}
+              style={[
+                styles.itemRow,
+                idx > 0 && { borderTopWidth: 1, borderTopColor: colors.borderSubtle },
+              ]}
+            >
+              <Image source={{ uri: item.imageUri }} style={styles.itemImg} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={styles.itemTop}>
+                  <Text
+                    style={[styles.itemName, { color: colors.textPrimary }]}
+                    numberOfLines={1}
+                  >
+                    {item.name}
+                  </Text>
+                  <TouchableOpacity
+                    accessibilityLabel={`Hapus ${item.name}`}
+                    onPress={() => removeFromCart(item.id)}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="close-circle-outline" size={18} color={colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                {item.spicyLevel ? (
+                  <Text style={[styles.smallNote, { color: colors.danger }]}>
+                    Pedas Lvl {item.spicyLevel}
+                  </Text>
                 ) : null}
+                {item.note ? (
+                  <Text style={[styles.smallNote, { color: colors.textMuted }]}>
+                    Catatan: {item.note}
+                  </Text>
+                ) : null}
+
+                <View style={styles.itemBottom}>
+                  <View>
+                    <Text style={[styles.itemPrice, { color: colors.brand }]}>
+                      {formatRupiah(item.unitPrice * item.qty)}
+                    </Text>
+                    <Text style={[styles.smallNote, { color: colors.textMuted }]}>
+                      {formatRupiah(item.unitPrice)} / porsi
+                    </Text>
+                  </View>
+                  <QuantityStepper
+                    qty={item.qty}
+                    onIncrement={() => {
+                      const res = incrementCartItem(item.id);
+                      if (!res.ok && res.message) {
+                        Alert.alert('Tidak Dapat Menambah', res.message);
+                      }
+                    }}
+                    onDecrement={() => decrementCartItem(item.id)}
+                  />
+                </View>
               </View>
-              <Text style={styles.itemTotalPrice}>
-                {formatRupiah(item.price * item.qty)}
-              </Text>
             </View>
           ))}
         </View>
 
-        {/* Pilihan Metode Pembayaran */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Metode Pembayaran</Text>
-          <View style={styles.paymentMethodRow}>
-            {(["QRIS", "Tunai", "Debit"] as const).map((method) => (
+        {/* 5. Catatan Pesanan */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary, marginBottom: 8 }]}>
+            Catatan Pesanan (Opsional)
+          </Text>
+          <TextInput
+            value={orderNote}
+            onChangeText={setOrderNote}
+            placeholder="Contoh: minta alat makan, sambal dipisah..."
+            placeholderTextColor={colors.textMuted}
+            style={[
+              styles.noteInput,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.border,
+                color: colors.textPrimary,
+              },
+            ]}
+            multiline
+          />
+        </View>
+
+        {/* 6. Pilihan Voucher */}
+        <TouchableOpacity
+          onPress={() => router.push('/vouchers' as any)}
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.cardHeader}>
+            <View style={styles.headerLeft}>
+              <Ionicons name="ticket-outline" size={18} color={colors.brand} />
+              <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+                Voucher & Promo
+              </Text>
+            </View>
+            {selectedVoucher ? (
               <TouchableOpacity
-                key={method}
-                style={[
-                  styles.methodButton,
-                  paymentMethod === method && styles.methodButtonActive,
-                ]}
-                onPress={() => setPaymentMethod(method)}
+                onPress={(e) => {
+                  e.stopPropagation();
+                  clearVoucher();
+                }}
               >
-                <Ionicons
-                  name={
-                    method === "QRIS"
-                      ? "qr-code-outline"
-                      : method === "Tunai"
-                      ? "cash-outline"
-                      : "card-outline"
-                  }
-                  size={20}
-                  color={paymentMethod === method ? "#0284c7" : "#64748b"}
-                />
-                <Text
-                  style={[
-                    styles.methodText,
-                    paymentMethod === method && styles.methodTextActive,
-                  ]}
-                >
-                  {method}
-                </Text>
+                <Text style={[styles.linkText, { color: colors.danger }]}>Hapus</Text>
               </TouchableOpacity>
-            ))}
+            ) : (
+              <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+            )}
+          </View>
+
+          {selectedVoucher ? (
+            <View style={{ marginTop: 6 }}>
+              {breakdown.voucherEvaluation.isValid ? (
+                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.success }}>
+                  {selectedVoucher.code} aktif · Hemat{' '}
+                  {formatRupiah(
+                    breakdown.voucherDiscount + breakdown.shippingDiscount
+                  )}
+                </Text>
+              ) : (
+                <Text style={{ fontSize: 12, fontWeight: '600', color: colors.danger }}>
+                  {selectedVoucher.code} tidak berlaku: {breakdown.voucherEvaluation.reason}
+                </Text>
+              )}
+            </View>
+          ) : (
+            <Text style={[styles.smallNote, { color: colors.textMuted, marginTop: 4 }]}>
+              Pilih voucher DISKON10, MAKAN20, atau ONGKIR0
+            </Text>
+          )}
+        </TouchableOpacity>
+
+        {/* 7-10. Rincian Pembayaran */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary, marginBottom: 10 }]}>
+            Rincian Pembayaran
+          </Text>
+
+          <View style={styles.costRow}>
+            <Text style={[styles.costLabel, { color: colors.textSecondary }]}>
+              Subtotal makanan
+            </Text>
+            <Text style={[styles.costVal, { color: colors.textPrimary }]}>
+              {formatRupiah(breakdown.subtotalEffective)}
+            </Text>
+          </View>
+
+          {breakdown.promoDiscount > 0 && (
+            <View style={styles.costRow}>
+              <Text style={[styles.costLabel, { color: colors.success }]}>
+                Hemat promo / flash sale (sudah terpotong)
+              </Text>
+              <Text style={[styles.costVal, { color: colors.success }]}>
+                -{formatRupiah(breakdown.promoDiscount)}
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.costRow}>
+            <Text style={[styles.costLabel, { color: colors.textSecondary }]}>
+              Ongkir estimasi ({shippingInfo.distanceKm.toFixed(1)} km)
+            </Text>
+            <Text style={[styles.costVal, { color: colors.textPrimary }]}>
+              {formatRupiah(breakdown.shippingFee)}
+            </Text>
+          </View>
+
+          <View style={styles.costRow}>
+            <Text style={[styles.costLabel, { color: colors.textSecondary }]}>
+              Biaya layanan
+            </Text>
+            <Text style={[styles.costVal, { color: colors.textPrimary }]}>
+              {formatRupiah(breakdown.serviceFee)}
+            </Text>
+          </View>
+
+          {breakdown.voucherDiscount > 0 && (
+            <View style={styles.costRow}>
+              <Text style={[styles.costLabel, { color: colors.success }]}>
+                Diskon voucher ({selectedVoucher?.code})
+              </Text>
+              <Text style={[styles.costVal, { color: colors.success }]}>
+                -{formatRupiah(breakdown.voucherDiscount)}
+              </Text>
+            </View>
+          )}
+
+          {breakdown.shippingDiscount > 0 && (
+            <View style={styles.costRow}>
+              <Text style={[styles.costLabel, { color: colors.success }]}>
+                Potongan ongkir ({selectedVoucher?.code})
+              </Text>
+              <Text style={[styles.costVal, { color: colors.success }]}>
+                -{formatRupiah(breakdown.shippingDiscount)}
+              </Text>
+            </View>
+          )}
+
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+          <View style={styles.costRow}>
+            <Text style={[styles.totalLabel, { color: colors.textPrimary }]}>
+              Total Pembayaran
+            </Text>
+            <Text style={[styles.totalVal, { color: colors.brand }]}>
+              {formatRupiah(breakdown.totalPayment)}
+            </Text>
           </View>
         </View>
 
-        {/* Rincian Biaya */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Rincian Pembayaran</Text>
-          <View style={styles.costRow}>
-            <Text style={styles.costLabel}>Subtotal Pesanan</Text>
-            <Text style={styles.costValue}>{formatRupiah(subtotal)}</Text>
-          </View>
-          <View style={styles.costRow}>
-            <Text style={styles.costLabel}>Pajak Restoran (PB1 10%)</Text>
-            <Text style={styles.costValue}>{formatRupiah(tax)}</Text>
-          </View>
-          <View style={styles.divider} />
-          <View style={styles.costRow}>
-            <Text style={styles.totalLabel}>Total Tagihan</Text>
-            <Text style={styles.totalValue}>{formatRupiah(total)}</Text>
+        {/* 11. Metode Pembayaran */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.cardTitle, { color: colors.textPrimary, marginBottom: 10 }]}>
+            Metode Pembayaran
+          </Text>
+          <View style={{ gap: 8 }}>
+            {PAYMENT_METHODS.map((pm) => {
+              const active = paymentMethod === pm.id;
+              return (
+                <TouchableOpacity
+                  key={pm.id}
+                  onPress={() => setPaymentMethod(pm.id)}
+                  style={[
+                    styles.pmRow,
+                    {
+                      backgroundColor: active ? colors.brandSubtle : colors.surfaceSubtle,
+                      borderColor: active ? colors.brand : colors.border,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={pm.icon}
+                    size={20}
+                    color={active ? colors.brand : colors.textSecondary}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={[
+                        styles.pmLabel,
+                        { color: active ? colors.brand : colors.textPrimary },
+                      ]}
+                    >
+                      {pm.label}
+                    </Text>
+                    <Text style={[styles.pmDesc, { color: colors.textMuted }]}>
+                      {pm.desc}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name={active ? 'radio-button-on' : 'radio-button-off'}
+                    size={18}
+                    color={active ? colors.brand : colors.textMuted}
+                  />
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
       </ScrollView>
 
-      {/* Bottom Bar Konfirmasi Pembayaran */}
-      <View style={styles.bottomBar}>
+      {/* 12. Bottom Bar: Total & Tombol Buat Pesanan */}
+      <View
+        style={[
+          styles.bottomBar,
+          { backgroundColor: colors.surface, borderTopColor: colors.border },
+        ]}
+      >
+        <View>
+          <Text style={{ fontSize: 11, color: colors.textMuted }}>Total Bayar</Text>
+          <Text style={[styles.bottomPrice, { color: colors.brand }]}>
+            {formatRupiah(breakdown.totalPayment)}
+          </Text>
+        </View>
         <TouchableOpacity
-          style={styles.cancelButton}
-          onPress={handleBackToMenu}
+          disabled={isSubmitting || !opStatus.canOrder}
+          onPress={handlePlaceOrder}
+          style={[
+            styles.placeBtn,
+            {
+              backgroundColor:
+                isSubmitting || !opStatus.canOrder
+                  ? colors.surfaceSubtle
+                  : colors.brand,
+            },
+          ]}
         >
-          <Text style={styles.cancelButtonText}>Ubah</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.confirmButton}
-          activeOpacity={0.85}
-          disabled={isProcessing}
-          onPress={handleConfirmOrder}
-        >
-          {isProcessing ? (
+          {isSubmitting ? (
             <ActivityIndicator size="small" color="#ffffff" />
           ) : (
-            <>
-              <Ionicons name="checkmark-done" size={20} color="#ffffff" />
-              <Text style={styles.confirmButtonText}>
-                Bayar & Selesaikan ({formatRupiah(total)})
-              </Text>
-            </>
+            <Text
+              style={[
+                styles.placeBtnText,
+                { color: !opStatus.canOrder ? colors.textMuted : '#ffffff' },
+              ]}
+            >
+              {!opStatus.canOrder ? 'Restoran Tutup' : 'Buat Pesanan'}
+            </Text>
           )}
         </TouchableOpacity>
       </View>
+
+      {/* Modal Pembayaran QRIS */}
+      <Modal
+        visible={showQrisModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowQrisModal(false)}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <View
+              style={[
+                styles.simBadge,
+                { backgroundColor: colors.brandSubtle },
+              ]}
+            >
+              <Text style={{ color: colors.brand, fontSize: 11, fontWeight: '800' }}>
+                PEMBAYARAN QRIS
+              </Text>
+            </View>
+            <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+              Selesaikan Pembayaran
+            </Text>
+            <View
+              style={[
+                styles.fakeQrBox,
+                { borderColor: colors.borderProminent, backgroundColor: colors.surfaceSubtle },
+              ]}
+            >
+              <Ionicons name="qr-code" size={120} color={colors.textPrimary} />
+            </View>
+            <Text style={[styles.modalTotal, { color: colors.brand }]}>
+              {formatRupiah(breakdown.totalPayment)}
+            </Text>
+            <Text style={[styles.modalDesc, { color: colors.textSecondary }]}>
+              Tekan tombol konfirmasi setelah pembayaran selesai untuk membuat pesanan.
+            </Text>
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                onPress={() => setShowQrisModal(false)}
+                style={[styles.modalCancelBtn, { borderColor: colors.border }]}
+              >
+                <Text style={{ color: colors.textSecondary, fontWeight: '700' }}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={isSubmitting}
+                onPress={() => void finalizeOrder()}
+                style={[styles.modalConfirmBtn, { backgroundColor: colors.brand }]}
+              >
+                {isSubmitting ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={{ color: '#fff', fontWeight: '700' }}>
+                    Konfirmasi Pembayaran
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  container: { flex: 1 },
+  emptyContainer: {
     flex: 1,
-    backgroundColor: "#f8fafc",
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 28,
+    gap: 8,
   },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 110,
+  emptyTitle: { fontSize: 17, fontWeight: '800', marginTop: 6 },
+  emptySub: { fontSize: 13, textAlign: 'center', lineHeight: 19 },
+  emptyBtn: { marginTop: 12, paddingHorizontal: 22, paddingVertical: 11, borderRadius: 10 },
+  emptyBtnText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  card: { borderRadius: 12, borderWidth: 1, padding: 14 },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  card: {
-    backgroundColor: "#ffffff",
-    borderRadius: 16,
-    padding: 16,
-    marginBottom: 14,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  cardTitle: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#0f172a",
-    marginBottom: 12,
-  },
-  inputRow: {
-    flexDirection: "row",
-  },
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#64748b",
-    marginBottom: 6,
-  },
-  textInput: {
-    backgroundColor: "#f8fafc",
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 14,
-    color: "#1e293b",
-  },
-  itemRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: "#f1f5f9",
-  },
-  itemThumb: {
-    width: 48,
-    height: 48,
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
+  cardTitle: { fontSize: 14, fontWeight: '800' },
+  linkText: { fontSize: 12, fontWeight: '700' },
+  addrLabel: { fontSize: 13, fontWeight: '700' },
+  addrText: { fontSize: 12, lineHeight: 17 },
+  addrMeta: { fontSize: 11, marginTop: 2 },
+  smallNote: { fontSize: 11 },
+  warningBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
     borderRadius: 8,
-    marginRight: 12,
-    backgroundColor: "#f1f5f9",
+    borderWidth: 1,
+    marginTop: 8,
   },
-  itemName: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#1e293b",
+  warningText: { flex: 1, fontSize: 12, fontWeight: '600' },
+  itemRow: { flexDirection: 'row', gap: 10, paddingVertical: 10 },
+  itemImg: { width: 58, height: 58, borderRadius: 8 },
+  itemTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  itemSubtext: {
-    fontSize: 12,
-    color: "#64748b",
-    marginTop: 2,
+  itemName: { flex: 1, fontSize: 13, fontWeight: '700' },
+  itemBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
   },
-  itemNoteText: {
-    fontSize: 11,
-    color: "#f59e0b",
-    fontStyle: "italic",
-    marginTop: 2,
-  },
-  itemTotalPrice: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#0284c7",
-    marginLeft: 8,
-  },
-  paymentMethodRow: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  methodButton: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: "#e2e8f0",
-    backgroundColor: "#f8fafc",
-    gap: 6,
-  },
-  methodButtonActive: {
-    borderColor: "#0284c7",
-    backgroundColor: "#e0f2fe",
-  },
-  methodText: {
+  itemPrice: { fontSize: 13, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  noteInput: {
+    borderWidth: 1,
+    borderRadius: 9,
+    padding: 10,
     fontSize: 13,
-    fontWeight: "600",
-    color: "#64748b",
-  },
-  methodTextActive: {
-    color: "#0284c7",
-    fontWeight: "700",
+    minHeight: 50,
+    textAlignVertical: 'top',
   },
   costRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 8,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 7,
+    gap: 8,
   },
-  costLabel: {
-    fontSize: 13,
-    color: "#64748b",
+  costLabel: { fontSize: 12, flex: 1 },
+  costVal: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  divider: { height: 1, marginVertical: 8 },
+  totalLabel: { fontSize: 14, fontWeight: '800' },
+  totalVal: { fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  pmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 11,
+    borderRadius: 10,
+    borderWidth: 1,
   },
-  costValue: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#1e293b",
-  },
-  divider: {
-    height: 1,
-    backgroundColor: "#e2e8f0",
-    marginVertical: 10,
-  },
-  totalLabel: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#0f172a",
-  },
-  totalValue: {
-    fontSize: 17,
-    fontWeight: "800",
-    color: "#0284c7",
-  },
+  pmLabel: { fontSize: 13, fontWeight: '700' },
+  pmDesc: { fontSize: 11, marginTop: 1 },
   bottomBar: {
-    position: "absolute",
+    position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: "#ffffff",
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderTopWidth: 1,
-    borderTopColor: "#e2e8f0",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
   },
-  cancelButton: {
+  bottomPrice: { fontSize: 18, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  placeBtn: {
+    paddingHorizontal: 24,
     paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    alignItems: "center",
-    justifyContent: "center",
+    borderRadius: 10,
+    minWidth: 140,
+    alignItems: 'center',
   },
-  cancelButtonText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#475569",
-  },
-  confirmButton: {
+  placeBtnText: { fontSize: 14, fontWeight: '800' },
+  modalBackdrop: {
     flex: 1,
-    backgroundColor: "#0284c7",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 12,
-    borderRadius: 12,
-    gap: 8,
-    shadowColor: "#0284c7",
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 5,
-    elevation: 3,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
   },
-  confirmButtonText: {
-    color: "#ffffff",
-    fontSize: 14,
-    fontWeight: "700",
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 20,
+    alignItems: 'center',
+    gap: 10,
+  },
+  simBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
+  modalTitle: { fontSize: 18, fontWeight: '800' },
+  fakeQrBox: {
+    padding: 16,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+  },
+  modalTotal: { fontSize: 22, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  modalDesc: { fontSize: 12, textAlign: 'center', lineHeight: 17 },
+  modalActions: { flexDirection: 'row', gap: 10, width: '100%', marginTop: 6 },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  modalConfirmBtn: {
+    flex: 1.5,
+    paddingVertical: 11,
+    borderRadius: 10,
+    alignItems: 'center',
   },
 });
-
