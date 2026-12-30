@@ -235,6 +235,12 @@ export default function AccountScreen() {
               subtitle={`Tema: ${themeLabel} · Profil · Izin`}
               onPress={() => router.push('/settings' as any)}
             />
+            <MenuItemRow
+              icon="construct-outline"
+              title="Alat & Utilitas Perangkat"
+              subtitle="Push Token, SecureStore, GPS, Dokumen, Misi, Kamera"
+              onPress={() => router.push('/tools' as any)}
+            />
           </View>
         </View>
 

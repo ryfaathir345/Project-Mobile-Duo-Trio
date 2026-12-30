@@ -127,3 +127,67 @@ export async function clearAllNotifications(): Promise<void> {
   await Notifications.cancelAllScheduledNotificationsAsync();
   await Notifications.dismissAllNotificationsAsync();
 }
+
+export async function sendInstantNotification(): Promise<string> {
+  const granted = await ensureLocalNotificationPermission();
+  if (!granted) {
+    throw new Error('Izin notifikasi belum diberikan. Aktifkan izin dari pengaturan perangkat.');
+  }
+
+  return Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'Kafe Koding',
+      body: 'Notifikasi lokal instan berhasil ditampilkan!',
+      sound: true,
+      data: { screen: '/(tabs)', source: 'local-instant' } satisfies NotificationPayload,
+    },
+    trigger: null,
+  });
+}
+
+export async function scheduleDelayedNotification(seconds = 5): Promise<string> {
+  const granted = await ensureLocalNotificationPermission();
+  if (!granted) {
+    throw new Error('Izin notifikasi belum diberikan. Aktifkan izin dari pengaturan perangkat.');
+  }
+
+  return Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'Pengingat Kafe Koding',
+      body: `Notifikasi terjadwal muncul setelah ${seconds} detik.`,
+      sound: true,
+      data: { screen: '/notifications', source: 'local-delayed' } satisfies NotificationPayload,
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+      seconds,
+      repeats: false,
+    },
+  });
+}
+
+export async function scheduleDailyNotification(hour: number, minute: number): Promise<string> {
+  const granted = await ensureLocalNotificationPermission();
+  if (!granted) {
+    throw new Error('Izin notifikasi belum diberikan. Aktifkan izin dari pengaturan perangkat.');
+  }
+
+  return Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'Waktunya mampir ke Kafe Koding',
+      body: 'Jangan lupa cek menu dan flash sale hari ini!',
+      sound: true,
+      data: { screen: '/(tabs)', source: 'daily-reminder' } satisfies NotificationPayload,
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DAILY,
+      hour,
+      minute,
+    },
+  });
+}
+
+export async function cancelNotification(notificationId: string): Promise<void> {
+  if (Platform.OS === 'web') return;
+  await Notifications.cancelScheduledNotificationAsync(notificationId);
+}

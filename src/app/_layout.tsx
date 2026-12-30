@@ -150,6 +150,10 @@ function RootLayoutNav() {
           name="admin/index"
           options={{ title: 'Dashboard Admin', headerBackTitle: 'Akun' }}
         />
+        <Stack.Screen
+          name="tools"
+          options={{ title: 'Alat & Utilitas Perangkat', headerBackTitle: 'Akun' }}
+        />
       </Stack>
       {showIntro && <AnimatedIntro onFinish={() => setShowIntro(false)} />}
     </>

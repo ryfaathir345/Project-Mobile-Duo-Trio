@@ -11,10 +11,13 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useMarketplace } from '@/context/MarketplaceContext';
-import { FloatingCartBar, useSmartAddToCart } from '@/components/MarketplaceUI';
+import {
+  FloatingCartBar,
+  LiveFlashCountdown,
+  useSmartAddToCart,
+} from '@/components/MarketplaceUI';
 import { formatRupiah } from '@/lib/pricing';
 import {
-  formatCountdown,
   formatJakartaClock,
   getFlashSaleScheduleState,
   isItemFlashSaleActive,
@@ -53,9 +56,7 @@ export default function FlashSaleScreen() {
             {schedule.status === 'ongoing' ? 'Berakhir dalam' : 'Dimulai dalam'}
           </Text>
           <View style={styles.countdownBox}>
-            <Text style={styles.countdownVal}>
-              {formatCountdown(schedule.countdownSeconds)}
-            </Text>
+            <LiveFlashCountdown textStyle={styles.countdownVal} />
           </View>
         </View>
 

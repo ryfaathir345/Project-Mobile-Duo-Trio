@@ -299,11 +299,12 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [reviews, setReviews] = useState<Review[]>([]);
   const [notificationsEnabled, setNotificationsEnabledState] = useState<boolean>(true);
 
-  // Live clock tick (1 detik) untuk status operasional WIB & countdown flash sale
+  // Clock tick global 30 detik (status restoran & auto-progress pesanan).
+  // Countdown detik Flash Sale memakai timer lokal terpisah agar aplikasi tidak re-render tiap detik.
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(new Date());
-    }, 1000);
+    }, 30000);
     return () => clearInterval(timer);
   }, []);
 

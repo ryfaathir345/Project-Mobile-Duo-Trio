@@ -16,12 +16,12 @@ import { useAppTheme } from '@/context/ThemeContext';
 import { useMarketplace } from '@/context/MarketplaceContext';
 import {
   FloatingCartBar,
+  LiveFlashCountdown,
   MenuListCard,
   StatusPill,
 } from '@/components/MarketplaceUI';
 import { formatRupiah } from '@/lib/pricing';
 import {
-  formatCountdown,
   formatJakartaClock,
   getFlashSaleScheduleState,
   getRestaurantOperationalStatus,
@@ -137,8 +137,14 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      <ScrollView
+      <FlatList
+        data={filteredMenu}
+        keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={6}
+        maxToRenderPerBatch={6}
+        windowSize={5}
+        removeClippedSubviews
         contentContainerStyle={{ paddingBottom: cartCount > 0 ? 96 : 28 }}
         refreshControl={
           <RefreshControl
@@ -147,7 +153,13 @@ export default function HomeScreen() {
             tintColor={colors.brand}
           />
         }
-      >
+        renderItem={({ item }) => (
+          <View style={{ paddingHorizontal: 16, marginBottom: 10 }}>
+            <MenuListCard item={item} showRestaurantName />
+          </View>
+        )}
+        ListHeaderComponent={
+          <View style={{ paddingBottom: 10 }}>
         {/* Search Trigger Bar */}
         <View style={styles.sectionPad}>
           <TouchableOpacity
@@ -186,9 +198,7 @@ export default function HomeScreen() {
                 </View>
               </View>
               <View style={styles.countdownBox}>
-                <Text style={styles.countdownText}>
-                  {formatCountdown(flashSchedule.countdownSeconds)}
-                </Text>
+                <LiveFlashCountdown textStyle={styles.countdownText} />
               </View>
             </View>
             <Text style={styles.flashSub}>
@@ -370,13 +380,9 @@ export default function HomeScreen() {
             );
           }}
         />
-
-        <View style={{ paddingHorizontal: 16, gap: 10 }}>
-          {filteredMenu.map((item) => (
-            <MenuListCard key={item.id} item={item} showRestaurantName />
-          ))}
-        </View>
-      </ScrollView>
+          </View>
+        }
+      />
 
       <FloatingCartBar />
     </View>

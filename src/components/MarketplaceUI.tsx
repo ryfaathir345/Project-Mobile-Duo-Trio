@@ -19,7 +19,9 @@ import {
 } from '@/context/MarketplaceContext';
 import { formatRupiah } from '@/lib/pricing';
 import {
+  formatCountdown,
   getEffectiveMenuPrice,
+  getFlashSaleScheduleState,
   getRestaurantOperationalStatus,
 } from '@/lib/time';
 import type { MenuItem, OrderStatus, Restaurant } from '@/types/marketplace';
@@ -187,7 +189,23 @@ export function QuantityStepper({
   );
 }
 
-export function MenuListCard({
+export function LiveFlashCountdown({
+  textStyle,
+}: {
+  textStyle?: any;
+}) {
+  const [tick, setTick] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    const id = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const schedule = getFlashSaleScheduleState(new Date(tick));
+  return <Text style={textStyle}>{formatCountdown(schedule.countdownSeconds)}</Text>;
+}
+
+export const MenuListCard = React.memo(function MenuListCard({
   item,
   showRestaurantName = false,
 }: {
@@ -345,7 +363,7 @@ export function MenuListCard({
       </View>
     </Pressable>
   );
-}
+});
 
 export function FloatingCartBar() {
   const router = useRouter();
